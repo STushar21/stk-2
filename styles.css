@@ -120,3 +120,18 @@ input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 }
 @media (max-width:899px){.twocol{display:flex;flex-direction:column;gap:16px}.twocol>div{display:flex;flex-direction:column;gap:16px}}
 .card .inline .btn.small{padding:0 12px}
+
+.weeknav{display:flex;align-items:center;gap:12px;max-width:460px}
+.weeknav .btn{width:48px;padding:0;font-size:24px;flex:none}
+.weeklab{flex:1;display:flex;flex-direction:column;align-items:center;font-size:16px;text-align:center}
+.weeklab span,.linkbtn{font-size:13px}
+.linkbtn{background:none;border:0;color:var(--green);text-decoration:underline;cursor:pointer;padding:4px 8px}
+.days{width:100%;border-collapse:collapse;font-size:15px}
+.days th,.days td{text-align:left;font-weight:400;padding:10px 8px 10px 0;border-top:1px solid var(--line);vertical-align:top}
+.days thead th{border-top:0;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.days tbody th{white-space:nowrap}
+.days .now th{font-weight:700;color:var(--green)}
+.imp summary{cursor:pointer;font-weight:600;font-size:15px;min-height:28px}
+.imp:not([open]){gap:0}
+.imp[open]>*+*{margin-top:12px}
+.imp .btn{width:100%}
