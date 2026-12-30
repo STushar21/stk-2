@@ -138,9 +138,17 @@
     });
   }
 
+  // iPhones can leave the page nudged upwards after the keyboard closes; put it back.
+  document.addEventListener('focusout', function () {
+    setTimeout(function () {
+      var a = document.activeElement;
+      if (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) window.scrollTo(0, 0);
+    }, 60);
+  });
+
   // ---------- router ----------
   function route(keepScroll) {
-    var y = window.scrollY;
+    var y = main.scrollTop;
     if (timer) { clearInterval(timer); timer = null; }
     var tab = (location.hash || '#today').slice(1);
     if (['today', 'workout', 'progress', 'week'].indexOf(tab) < 0) tab = 'today';
@@ -150,7 +158,7 @@
     if (keepScroll !== true) weekSel = null;
     var view = { today: viewToday, workout: viewWorkout, progress: viewProgress, week: viewWeek }[tab]();
     main.replaceChildren(view);
-    window.scrollTo(0, keepScroll === true ? y : 0);
+    main.scrollTop = keepScroll === true ? y : 0;
   }
   function rerender() { route(true); }
   window.addEventListener('hashchange', function () { if (Api.signedIn() && !document.getElementById('app').hidden) route(); });

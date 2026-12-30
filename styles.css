@@ -3,6 +3,8 @@
 }
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
+/* The page itself never scrolls: only .main does. Nothing is position:fixed, so no bar can be left stranded mid-screen on iPhone. */
+html,body{height:100%;overflow:hidden;overscroll-behavior:none}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;line-height:1.35}
 [hidden]{display:none!important}
 button,input,select,textarea{font:inherit;color:inherit}
@@ -14,13 +16,14 @@ h2{margin:0;font-size:18px;font-weight:700}
 .label{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 
 /* shell */
-.app{display:flex;flex-direction:column;min-height:100vh;min-height:100dvh}
-.side{position:fixed;left:0;right:0;bottom:0;z-index:20;background:#fff;border-top:1px solid var(--ink);padding-bottom:env(safe-area-inset-bottom)}
+.app{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
+.side{order:2;flex:none;background:#fff;border-top:1px solid var(--ink);padding-bottom:env(safe-area-inset-bottom)}
 .brand{display:none}
 #nav{display:flex}
 #nav a{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;height:64px;text-decoration:none;color:var(--muted);font-size:12px;font-weight:500}
 #nav a[aria-current="page"]{color:var(--green);font-weight:700}
-.main{flex:1;padding:28px 20px calc(96px + env(safe-area-inset-bottom));max-width:760px;width:100%;margin:0 auto;outline:none}
+.main{order:1;flex:1;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:0 20px 32px;width:100%;outline:none}
+.main>*{padding-top:28px;max-width:720px;margin-left:auto;margin-right:auto}
 .view{display:flex;flex-direction:column;gap:16px}
 
 /* cards */
@@ -92,23 +95,23 @@ input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .hist-body{display:flex;flex-direction:column;gap:10px;padding:4px 0 16px;font-size:14px}
 
 /* login */
-#login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+#login{height:100vh;height:100dvh;overflow-y:auto;display:flex;align-items:center;justify-content:center;padding:24px}
 #login form{width:100%;max-width:360px;display:flex;flex-direction:column;gap:14px}
 
-.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;z-index:30;background:var(--ink);color:#fff;padding:12px 18px;border-radius:10px;font-size:14px;max-width:90vw;opacity:0;pointer-events:none;transition:opacity .2s}
+.toast{position:absolute;left:50%;transform:translateX(-50%);bottom:84px;z-index:30;background:var(--ink);color:#fff;padding:12px 18px;border-radius:10px;font-size:14px;max-width:90vw;opacity:0;pointer-events:none;transition:opacity .2s}
 .toast.show{opacity:1}
 @media (prefers-reduced-motion:reduce){.toast{transition:none}}
 
 /* laptop */
 @media (min-width:900px){
   .app{flex-direction:row}
-  .side{position:fixed;top:0;bottom:0;left:0;right:auto;width:220px;background:var(--green);color:#fff;border:0;padding:32px 16px;display:flex;flex-direction:column;gap:32px}
+  .side{order:0;width:220px;overflow-y:auto;background:var(--green);color:#fff;border:0;padding:32px 16px;display:flex;flex-direction:column;gap:32px}
   .brand{display:block;font-size:22px;font-weight:700;padding:0 12px}
   #nav{flex-direction:column;gap:4px}
   #nav a{flex:none;flex-direction:row;justify-content:flex-start;gap:12px;height:auto;padding:12px;border-radius:8px;color:#fff;font-size:15px}
   #nav a[aria-current="page"]{background:#fff;color:var(--green)}
-  .main{margin:0 0 0 220px;max-width:none;width:calc(100% - 220px);padding:40px 48px 64px}
-  .main>.view{max-width:1040px}
+  .main{width:auto;padding:0 48px 64px}
+  .main>*{padding-top:40px;max-width:1040px;margin-left:0;margin-right:0}
   h1{font-size:40px}
   .wbar{margin:-40px -48px 4px;padding:0 48px}
   .toast{bottom:32px}
