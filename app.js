@@ -1,7 +1,7 @@
 (function () {
   var L = window.L, h = L.h;
   var S = { ex: [], workouts: [], sets: [], weights: [], steps: [], plans: [] };
-  var timer = null, wRange = 30, liftId = null, draft = null;
+  var timer = null, liftId = null, draft = null;
   var DKEY = 'stk2.draft';
   var STEP_TARGET = (window.STK2_CONFIG && window.STK2_CONFIG.stepTarget) || 10000;
   var main = document.getElementById('main');
@@ -461,56 +461,107 @@
   }
 
   // ---------- Progress ----------
-  function viewProgress() {
-    var t = L.today();
-    // weight
-    var from = wRange === 0 ? '0000-00-00' : L.addDays(t, -wRange);
-    var pts = S.weights.filter(function (w) { return w.measured_on >= from; });
-    var dots = pts.map(function (w) { return { t: L.dayMs(w.measured_on), y: Number(w.weight_kg) }; });
-    var line = S.weights.filter(function (w) { return w.measured_on >= from; }).map(function (w) {
-      var a = weekAvg(L.addDays(w.measured_on, -6), w.measured_on);
-      return { t: L.dayMs(w.measured_on), y: a };
-    });
-    var lw = pts.length ? pts[pts.length - 1] : null;
-    var chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Weight range' }, [[30, '30 days'], [90, '90 days'], [0, 'All']].map(function (r) {
-      return h('button', { class: 'chip', 'aria-pressed': wRange === r[0] ? 'true' : 'false', onclick: function () { wRange = r[0]; rerender(); } }, r[1]);
-    }));
-    var weightCard = h('section', { class: 'card' }, h('h2', null, 'Weight'), chips,
-      L.lineChart({ dots: dots, line: line, label: 'Weight in kilograms over time' }),
-      lw ? h('div', { style: 'font-size:14px' }, L.fmtShort(L.dayMs(lw.measured_on)) + ' - ' + L.fmt1(Number(lw.weight_kg)) + ' kg, 7-day average ' + L.fmt1(weekAvg(L.addDays(lw.measured_on, -6), lw.measured_on)) + ' kg') : null);
+  var wDom = null; // weight window being viewed; null = last 30 days
 
-    // lifts
-    var strength = S.ex.filter(function (e) { return e.kind === 'strength' && S.sets.some(function (x) { return x.exercise_id === e.id && !x.is_warmup && x.weight_kg != null && x.reps > 0; }); })
-      .sort(function (a, b) { return a.name.localeCompare(b.name); });
-    if (liftId == null || !strength.some(function (e) { return e.id === liftId; })) liftId = strength.length ? strength[0].id : null;
-    var wById = {}; S.workouts.forEach(function (w) { wById[w.id] = w; });
-    var lpts = [];
-    if (liftId != null) {
-      var byW = {};
-      workingSets(S.sets.filter(function (x) { return x.exercise_id === liftId; })).forEach(function (x) {
-        var v = L.e1rm(Number(x.weight_kg), x.reps);
-        if (!(x.workout_id in byW) || v > byW[x.workout_id]) byW[x.workout_id] = v;
-      });
-      Object.keys(byW).forEach(function (id) { if (wById[id]) lpts.push({ t: L.dayMs(L.londonDate(wById[id].started_at)), y: byW[id] }); });
-      lpts.sort(function (a, b) { return a.t - b.t; });
+  function signed(v) { return (v > 0 ? '+' : v < 0 ? '\u2212' : '') + L.fmt1(Math.abs(v)); }
+  // Differences use the rounded figures, so they always match what is on screen.
+  function diff(a, b) { return signed(Number(L.fmt1(a)) - Number(L.fmt1(b))); }
+  function readout(day, big, unit, right, sub) {
+    return h('div', { class: 'read' },
+      h('div', null, h('span', { class: 'muted' }, day), h('b', null, big, unit ? h('small', null, ' ' + unit) : null)),
+      h('div', { class: 'r' }, h('div', null, right), h('div', { class: 'muted' }, sub)));
+  }
+  function rangeChips(label, list, pick) {
+    var bs = list.map(function (r) { return h('button', { class: 'chip', 'aria-pressed': 'false', onclick: function () { pick(r[0]); mark(r[0]); } }, r[1]); });
+    function mark(v) { bs.forEach(function (b, i) { b.setAttribute('aria-pressed', list[i][0] === v ? 'true' : 'false'); }); }
+    return { el: h('div', { class: 'chips', role: 'group', 'aria-label': label }, bs), mark: mark };
+  }
+
+  function weightCard(T) {
+    if (!S.weights.length) return h('section', { class: 'card' }, h('h2', null, 'Weight'), h('p', { class: 'muted' }, 'No weigh-ins yet.'));
+    var data = S.weights.map(function (w) { return { d: L.dayNum(w.measured_on), v: Number(w.weight_kg) }; });
+    var line = S.weights.map(function (w) { return { d: L.dayNum(w.measured_on), v: weekAvg(L.addDays(w.measured_on, -6), w.measured_on) }; });
+    var avgOn = {}; line.forEach(function (p) { avgOn[p.d] = p.v; });
+    var valOn = {}; data.forEach(function (p) { valOn[p.d] = p.v; });
+    var span = [Math.min(data[0].d, T - 6), Math.max(T, data[data.length - 1].d)];
+    var top = h('div'), stats = h('div', { class: 'stats' }), period = h('span', { class: 'muted', style: 'font-size:14px' });
+    var c = L.chart({ kind: 'line', data: data, line: line, dom: span, h: 240, label: 'Weight', say: function (d) { return L.fmt1(valOn[d]) + ' kg'; }, on: show });
+    function show(d) {
+      var v = c.visible(); c.set(d);
+      if (!v.length) return top.replaceChildren(readout('This period', '-', '', 'No weigh-ins', ''));
+      var p = d == null ? v[v.length - 1] : { d: d, v: valOn[d] };
+      top.replaceChildren(readout(L.dayLabel(p.d, true), L.fmt1(p.v), 'kg', '7-day average ' + L.fmt1(avgOn[p.d]) + ' kg', p.d === v[0].d ? '' : diff(p.v, v[0].v) + ' kg since ' + L.dayLabel(v[0].d)));
     }
-    var sel = h('select', { class: 'field left', 'aria-label': 'Exercise', onchange: function () { liftId = Number(sel.value); rerender(); } },
-      strength.map(function (e) { return h('option', { value: String(e.id), selected: e.id === liftId }, e.name); }));
-    var best = lpts.length ? Math.max.apply(null, lpts.map(function (p) { return p.y; })) : null;
-    var liftCard = h('section', { class: 'card' }, h('h2', null, 'Estimated 1RM'), strength.length ? sel : null,
-      L.lineChart({ dots: lpts, line: lpts, label: 'Estimated one-rep max over time' }),
-      best != null ? h('div', { style: 'font-size:14px' }, 'Best: ' + L.fmt1(best) + ' kg (weight x (1 + reps / 30), working sets only)') : null);
+    var chips = rangeChips('Weight period', [[14, '2 weeks'], [30, '30 days'], [90, '90 days'], [0, 'All']], function (n) { strip.set(n ? Math.max(span[0], span[1] - n + 1) : span[0], span[1]); });
+    var strip = L.zoomStrip(line, span, function (a, b) {
+      wDom = [a, b]; c.dom = wDom; chips.mark(null);
+      period.textContent = L.dayLabel(a) + ' to ' + L.dayLabel(b);
+      var v = c.visible(), x = v.map(function (p) { return p.v; });
+      stats.replaceChildren.apply(stats, (v.length ? [['Average', L.fmt1(L.avg(x))], ['Change in average', diff(avgOn[v[v.length - 1].d], avgOn[v[0].d])], ['Lowest', L.fmt1(Math.min.apply(null, x))], ['Highest', L.fmt1(Math.max.apply(null, x))]] : [])
+        .map(function (r) { return h('div', null, h('span', { class: 'muted' }, r[0]), h('b', null, r[1] + ' kg')); }));
+      show(c.sel != null && c.sel >= a && c.sel <= b ? c.sel : null);
+    });
+    strip.wheelOn(c.el);
+    if (wDom && wDom[0] >= span[0] && wDom[1] <= span[1]) strip.set(wDom[0], wDom[1]);
+    else { strip.set(Math.max(span[0], span[1] - 29), span[1]); chips.mark(30); }
+    return h('section', { class: 'card', id: 'p-weight' }, h('div', { class: 'ex-head' }, h('h2', null, 'Weight'), period), top, c.el, strip.el, chips.el, stats);
+  }
 
-    // steps
-    var sfrom = L.addDays(t, -29);
-    var sb = S.steps.filter(function (r) { return r.step_date >= sfrom; }).map(function (r) { return { label: L.fmtShort(L.dayMs(r.step_date)), v: r.steps }; });
-    var sAvg = L.avg(sb.map(function (b) { return b.v; }));
-    var stepsCard = h('section', { class: 'card' }, h('h2', null, 'Steps, last 30 days'),
-      L.barChart(sb, STEP_TARGET, 'Daily steps for the last 30 days'),
-      h('div', { style: 'font-size:14px' }, sAvg != null ? 'Average ' + L.fmtInt(sAvg) + ' a day (dashed line: ' + L.fmtInt(STEP_TARGET) + ')' : ''));
+  function liftCard() {
+    var wById = {}; S.workouts.forEach(function (w) { wById[w.id] = w; });
+    var good = workingSets(S.sets).filter(function (x) { return x.exercise_id != null && wById[x.workout_id]; });
+    var ids = {}; good.forEach(function (x) { ids[x.exercise_id] = true; });
+    var lifts = S.ex.filter(function (e) { return e.kind === 'strength' && ids[e.id]; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+    if (!lifts.length) return h('section', { class: 'card' }, h('h2', null, 'Estimated 1RM'), h('p', { class: 'muted' }, 'Log a weighted set to see this.'));
+    if (!lifts.some(function (e) { return e.id === liftId; })) liftId = lifts[0].id;
+    var top = h('div'), sets = h('div', { class: 'sess' }), pts = [];
+    var sel = h('select', { class: 'field left', 'aria-label': 'Exercise', onchange: function () { liftId = Number(sel.value); load(); } },
+      lifts.map(function (e) { return h('option', { value: String(e.id), selected: e.id === liftId }, e.name); }));
+    var c = L.chart({ kind: 'line', data: [], dom: [0, 1], h: 220, label: 'Estimated one-rep max', say: function (d) { return L.fmt1(at(d).v) + ' kg'; }, on: show });
+    function at(d) { return pts.find(function (p) { return p.d === d; }); }
+    function show(d) {
+      c.set(d); var p = at(d), before = pts.filter(function (q) { return q.d < d; }).map(function (q) { return q.v; }), best = before.length ? Math.max.apply(null, before) : null, w = wById[p.set.workout_id];
+      var note = best == null ? 'First session' : L.fmt1(p.v) === L.fmt1(best) ? 'Matched your best' : p.v > best ? 'New best that day' : L.fmt1(Number(L.fmt1(best)) - Number(L.fmt1(p.v))) + ' kg below best';
+      top.replaceChildren(readout(L.dayLabel(d, true), L.fmt1(p.v), 'kg', note, 'Best set ' + Number(p.set.weight_kg) + ' kg x ' + p.set.reps));
+      var rows = S.sets.filter(function (x) { return x.workout_id === w.id && x.exercise_id === liftId; }).sort(bySet), n = 0;
+      sets.replaceChildren(h('strong', null, w.name + (w.city ? ', ' + w.city : '')), h('ul', null, rows.map(function (x) {
+        return h('li', null, h('span', null, x.is_warmup ? 'Warm-up' : 'Set ' + (++n)), h('strong', null, (Number(x.weight_kg) > 0 ? Number(x.weight_kg) + ' kg x ' : '') + (x.reps == null ? '-' : x.reps)));
+      })));
+    }
+    function load() {
+      var by = {};
+      good.filter(function (x) { return x.exercise_id === liftId; }).forEach(function (x) {
+        var d = L.dayNum(L.londonDate(wById[x.workout_id].started_at)), v = L.e1rm(Number(x.weight_kg), x.reps);
+        if (!by[d] || v > by[d].v) by[d] = { d: d, v: v, set: x };
+      });
+      pts = Object.keys(by).map(function (k) { return by[k]; }).sort(function (a, b) { return a.d - b.d; });
+      c.data = pts; var a = pts[0].d, b = pts[pts.length - 1].d; c.dom = b - a < 6 ? [b - 6, b] : [a, b];
+      show(b);
+    }
+    load();
+    return h('section', { class: 'card', id: 'p-lift' }, h('h2', null, 'Estimated 1RM'), sel, top, c.el, sets);
+  }
 
-    return h('div', { class: 'view' }, h('div', null, h('div', { class: 'eyebrow' }, 'How it is going'), h('h1', null, 'Progress')),
-      h('div', { class: 'twocol' }, h('div', null, weightCard, stepsCard), h('div', null, liftCard)));
+  function stepsCard(T) {
+    if (!S.steps.length) return h('section', { class: 'card' }, h('h2', null, 'Steps'), h('p', { class: 'muted' }, 'No steps yet.'));
+    var data = S.steps.map(function (r) { return { d: L.dayNum(r.step_date), v: r.steps }; }), on = {}; data.forEach(function (p) { on[p.d] = p.v; });
+    var top = h('div'), end = Math.max(T, data[data.length - 1].d);
+    var c = L.chart({ kind: 'bar', data: data, dom: [end - 29, end], target: STEP_TARGET, h: 220, label: 'Steps', say: function (d) { return L.fmtInt(on[d]); }, on: show });
+    function show(d) {
+      var v = c.visible(), full = v.filter(function (p) { return p.d < T; }).map(function (p) { return p.v; }); c.set(d);
+      if (!v.length) return top.replaceChildren(readout('This period', '-', '', 'No steps', ''));
+      var k = d == null ? v[v.length - 1].d : d, n = on[k];
+      top.replaceChildren(readout(k === T ? 'Today so far' : L.dayLabel(k, true), L.fmtInt(n), '', n >= STEP_TARGET ? 'Target hit' : L.fmtInt(STEP_TARGET - n) + (k === T ? ' to go' : ' under target'), full.length ? 'Average ' + L.fmtInt(L.avg(full)) : ''));
+    }
+    var chips = rangeChips('Steps period', [[7, '7 days'], [30, '30 days'], [0, 'All']], function (n) { c.dom = [n ? end - n + 1 : Math.min(data[0].d, end - 6), end]; show(null); });
+    chips.mark(30); show(null);
+    return h('section', { class: 'card', id: 'p-steps' }, h('h2', null, 'Steps'), top, c.el, chips.el);
+  }
+
+  function viewProgress() {
+    var T = L.dayNum(L.today());
+    return h('div', { class: 'view' }, h('h1', null, 'Progress'),
+      h('div', { class: 'twocol' }, h('div', null, weightCard(T), stepsCard(T)), h('div', null, liftCard())));
   }
 
   // ---------- Week ----------

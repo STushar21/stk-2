@@ -78,7 +78,25 @@ label.stack{display:flex;flex-direction:column;gap:4px}
 .chips{display:flex;gap:8px;flex-wrap:wrap}
 .chip{min-height:44px;padding:0 16px;border-radius:22px;border:1px solid var(--ink);background:#fff;font-weight:600;cursor:pointer}
 .chip[aria-pressed="true"]{background:var(--green);color:#fff;border-color:var(--green)}
-.chart{display:block;max-width:100%}
+.chart{display:block;width:100%}
+.plot{touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:crosshair;border-radius:6px}
+.plot:focus-visible{outline:3px solid #5E8C74;outline-offset:2px}
+.read{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;min-height:62px;font-size:14px}
+.read b{display:block;font-size:32px;line-height:1.1;letter-spacing:-.02em}
+.read b small{font-size:16px;font-weight:500;letter-spacing:0}
+.read .r{text-align:right}
+.over{position:relative;height:64px;touch-action:pan-y;user-select:none;-webkit-user-select:none;cursor:grab;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.over svg{display:block;width:100%}
+.win{position:absolute;top:0;bottom:0;background:rgba(0,66,37,.12);border:2px solid var(--green);border-radius:8px}
+.win i{position:absolute;top:0;bottom:0;width:14px;background:var(--green);cursor:ew-resize}
+.win i:first-child{left:0}.win i:last-child{right:0}
+.win i::after{content:"";position:absolute;left:6px;top:22px;height:16px;width:2px;background:#fff}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;font-size:14px}
+.stats b{display:block;font-size:22px;letter-spacing:-.01em}
+.sess{border-top:1px solid var(--line);padding-top:12px;font-size:15px}
+.sess ul{list-style:none;margin:6px 0 0;padding:0}
+.sess li{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line)}
+.sess li:last-child{border-bottom:0}
 
 .delset{height:44px;border:0;background:none;color:var(--muted);font-size:22px;cursor:pointer;padding:0;border-radius:8px}
 .delset[data-armed]{font-size:11px;font-weight:700;color:var(--danger)}
@@ -138,3 +156,4 @@ input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .imp:not([open]){gap:0}
 .imp[open]>*+*{margin-top:12px}
 .imp .btn{width:100%}
+#p-weight .chip{padding:0 12px;font-size:14px}
