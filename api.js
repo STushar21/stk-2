@@ -2,7 +2,7 @@
 (function () {
   var cfg = window.STK2_CONFIG;
   var KEY = 'stk2.session';
-  var session = null;
+  var session = null, refreshing = null;
   try { session = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { session = null; }
 
   function save(s) {
@@ -20,7 +20,7 @@
       body: JSON.stringify(body)
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
-        if (!r.ok) throw new Error(j.error_description || j.msg || 'Sign-in failed.');
+        if (!r.ok) { var e = new Error(j.error_description || j.msg || 'Sign-in failed.'); e.status = r.status; throw e; }
         return j;
       });
     });
@@ -33,9 +33,17 @@
   function token() {
     if (!session) return Promise.reject(new AuthError());
     if (session.expires_at - 60 > Date.now() / 1000) return Promise.resolve(session.access_token);
-    return authCall('token?grant_type=refresh_token', { refresh_token: session.refresh_token }).then(function (j) {
-      store(j); return session.access_token;
-    }, function () { save(null); throw new AuthError(); });
+    // One refresh at a time; only a real rejection (4xx) signs you out, not a lost connection.
+    if (!refreshing) {
+      refreshing = authCall('token?grant_type=refresh_token', { refresh_token: session.refresh_token }).then(function (j) {
+        refreshing = null; store(j); return j.access_token;
+      }, function (e) {
+        refreshing = null;
+        if (e.status >= 400 && e.status < 500 && e.status !== 429) { save(null); throw new AuthError(); }
+        throw new Error('No connection. Nothing was lost; try again in a moment.');
+      });
+    }
+    return refreshing;
   }
 
   function rest(method, path, body, headers) {

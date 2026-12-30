@@ -319,6 +319,9 @@
     Api.insert('workouts', [w]).then(function (res) {
       var wk = res[0];
       rows.forEach(function (r) { r.workout_id = wk.id; });
+      // PostgREST needs every row in a batch to have the same keys.
+      var cols = ['workout_id', 'position', 'set_number', 'exercise_id', 'exercise_name', 'is_warmup', 'reps', 'weight_kg', 'minutes', 'level', 'distance_m', 'speed_kmh', 'incline_pct'];
+      rows = rows.map(function (r) { var o = {}; cols.forEach(function (k) { o[k] = r[k] === undefined ? (k === 'is_warmup' ? false : null) : r[k]; }); return o; });
       return Api.insert('workout_sets', rows).then(function (sets) { return { wk: wk, sets: sets }; }, function (err) {
         return Api.remove('workouts', wk.id).catch(function () { /* best effort */ }).then(function () { throw err; });
       });
