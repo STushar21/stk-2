@@ -37,13 +37,56 @@
     if (it.exercise_id != null && row.exercise_id === it.exercise_id) return true;
     return String(row.exercise_name || '').toLowerCase() === String(it.name || '').toLowerCase();
   }
-  function lastTime(it) {
-    var ws = S.workouts.slice().sort(function (a, b) { return a.started_at < b.started_at ? 1 : -1; });
+  function newestFirst() {
+    return S.workouts.slice().sort(function (a, b) { return new Date(b.started_at) - new Date(a.started_at); });
+  }
+  // Rows of the most recent workout that contains this exercise, in set order.
+  function lastRows(it) {
+    var ws = newestFirst();
     for (var i = 0; i < ws.length; i++) {
-      var ss = S.sets.filter(function (x) { return x.workout_id === ws[i].id && sameEx(x, it) && !x.is_warmup && x.weight_kg != null && x.reps != null; });
-      if (ss.length) return ss.sort(function (a, b) { return a.set_number - b.set_number; }).map(function (x) { return Number(x.weight_kg) + ' x ' + x.reps; }).join(', ');
+      var ss = S.sets.filter(function (x) { return x.workout_id === ws[i].id && sameEx(x, it); });
+      if (ss.length) return ss.sort(bySet);
     }
-    return null;
+    return [];
+  }
+  function bySet(a, b) { return a.position - b.position || a.set_number - b.set_number; }
+  function setText(x) {
+    if (x.reps != null) return (x.weight_kg != null && Number(x.weight_kg) > 0 ? Number(x.weight_kg) + ' x ' + x.reps : x.reps + ' reps') + (x.is_warmup ? ' (warm-up)' : '');
+    return [[x.minutes, ' min'], [x.speed_kmh, ' km/h'], [x.incline_pct, '% incline'], [x.level, null], [x.distance_m, ' m']]
+      .filter(function (p) { return p[0] != null; }).map(function (p) { return p[1] ? Number(p[0]) + p[1] : 'level ' + Number(p[0]); }).join(', ') || '-';
+  }
+  function lastTime(it) {
+    var rows = lastRows(it).filter(function (x) { return !x.is_warmup; });
+    return rows.length ? rows.map(setText).join(', ') : null;
+  }
+  function str(v) { return v == null ? '' : String(Number(v)); }
+  // Copies last time's numbers in, never ticked as done.
+  function fillFrom(it, rows) {
+    if (it.kind === 'cardio') { Object.keys(it.cardio).forEach(function (k) { it.cardio[k] = str(rows[0][k]); }); return; }
+    it.sets = rows.map(function (x) { return { warmup: !!x.is_warmup, kg: str(x.weight_kg), reps: str(x.reps), done: false }; });
+  }
+  function hasValues(it) {
+    return it.kind === 'cardio' ? Object.keys(it.cardio).some(function (k) { return it.cardio[k] !== ''; })
+      : it.sets.some(function (st) { return st.done || st.kg !== '' || st.reps !== ''; });
+  }
+  // Destructive buttons need a second tap within 4 seconds.
+  function armed(btn, prompt, go) {
+    if (btn.getAttribute('data-armed') === '1') return go();
+    var old = Array.prototype.slice.call(btn.childNodes), label = btn.getAttribute('aria-label');
+    btn.setAttribute('data-armed', '1'); btn.replaceChildren(prompt); if (label) btn.setAttribute('aria-label', label + ', tap again to confirm');
+    setTimeout(function () { btn.removeAttribute('data-armed'); btn.replaceChildren.apply(btn, old); if (label) btn.setAttribute('aria-label', label); }, 4000);
+  }
+  function lastCity() {
+    var w = newestFirst().find(function (x) { return x.city && x.city.trim(); });
+    return w ? w.city.trim() : '';
+  }
+  function cities() {
+    var out = ['Lancaster', 'Leicester'];
+    newestFirst().forEach(function (w) {
+      var c = (w.city || '').trim();
+      if (c && out.length < 5 && !out.some(function (o) { return o.toLowerCase() === c.toLowerCase(); })) out.push(c);
+    });
+    return out;
   }
   function workingSets(rows) { return rows.filter(function (x) { return !x.is_warmup && x.weight_kg != null && x.reps != null && x.reps > 0 && Number(x.weight_kg) > 0; }); }
   function latestWeight() { return S.weights.length ? S.weights[S.weights.length - 1] : null; }
@@ -189,7 +232,60 @@
       var kind = ex ? ex.kind : (pe.sets == null ? 'cardio' : 'strength');
       return mkItem(ex, pe.name, kind, pe);
     }) : [];
-    return { client_id: L.uuid(), name: day ? day.name : 'Workout', started_at: new Date().toISOString(), items: items };
+    return { client_id: L.uuid(), name: day ? day.name : 'Workout', city: lastCity(), started_at: new Date().toISOString(), items: items };
+  }
+  function repeatDraft(w) {
+    var d = newDraft(null), groups = {}, order = [];
+    d.name = w.name;
+    S.sets.filter(function (x) { return x.workout_id === w.id; }).sort(bySet).forEach(function (x) {
+      if (!groups[x.position]) { groups[x.position] = []; order.push(x.position); }
+      groups[x.position].push(x);
+    });
+    d.items = order.map(function (p) {
+      var rows = groups[p], ex = S.ex.find(function (e) { return e.id === rows[0].exercise_id; }) || findEx(rows[0].exercise_name);
+      var it = mkItem(ex, rows[0].exercise_name, ex ? ex.kind : (rows[0].reps != null ? 'strength' : 'cardio'), null);
+      fillFrom(it, rows); return it;
+    });
+    return d;
+  }
+
+  var histCount = 10;
+  function historyList() {
+    var ws = newestFirst();
+    if (!ws.length) return null;
+    return h('section', { class: 'card', id: 'history' }, h('h2', null, 'Past workouts'),
+      ws.slice(0, histCount).map(function (w) {
+        var rows = S.sets.filter(function (x) { return x.workout_id === w.id; }).sort(bySet), names = [], by = {};
+        rows.forEach(function (x) { var k = x.position + '|' + x.exercise_name; if (!by[k]) { by[k] = []; names.push(k); } by[k].push(x); });
+        var del = h('button', { class: 'btn small danger', onclick: function () {
+          armed(del, 'Tap again to delete', function () {
+            del.disabled = true;
+            Api.remove('workouts', w.id).then(function () {
+              S.workouts = S.workouts.filter(function (x) { return x.id !== w.id; });
+              S.sets = S.sets.filter(function (x) { return x.workout_id !== w.id; });
+              toast('Workout deleted.'); rerender();
+            }, function (e) { del.disabled = false; fail(e); });
+          });
+        } }, 'Delete');
+        return h('details', { class: 'hist' },
+          h('summary', null, h('span', null, h('strong', null, w.name), h('span', { class: 'muted hist-sub' }, [L.fmtDate(L.londonDate(w.started_at)), w.city].filter(Boolean).join(' - '))),
+            h('span', { class: 'muted hist-n' }, names.length + (names.length === 1 ? ' exercise' : ' exercises'))),
+          h('div', { class: 'hist-body' }, names.map(function (k) { return h('div', null, h('strong', null, by[k][0].exercise_name), h('div', { class: 'muted' }, by[k].map(setText).join(', '))); }),
+            h('div', { class: 'inline' }, h('button', { class: 'btn small primary', onclick: function () { draft = repeatDraft(w); saveDraft(); route(); } }, 'Repeat this workout'), del)));
+      }),
+      ws.length > histCount ? h('button', { class: 'btn small', onclick: function () { histCount += 20; rerender(); } }, 'Show more') : null);
+  }
+
+  function locationPicker() {
+    var opts = cities(), cur = (draft.city || '').trim();
+    var known = opts.some(function (c) { return c.toLowerCase() === cur.toLowerCase(); });
+    var other = h('input', { class: 'field left', 'aria-label': 'Other location', placeholder: 'Type a location', maxlength: '60', value: known ? '' : cur, oninput: function () { draft.city = other.value; saveDraft(); } });
+    var wrap = h('div', { hidden: known || !cur }, other);
+    var btns = opts.map(function (c) { return h('button', { type: 'button', class: 'chip', 'aria-pressed': c.toLowerCase() === cur.toLowerCase() ? 'true' : 'false', onclick: function () { draft.city = c; saveDraft(); wrap.hidden = true; mark(this); } }, c); });
+    var ob = h('button', { type: 'button', class: 'chip', 'aria-pressed': cur && !known ? 'true' : 'false', onclick: function () { draft.city = other.value; saveDraft(); wrap.hidden = false; mark(ob); other.focus(); } }, 'Other');
+    btns.push(ob);
+    function mark(b) { btns.forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); }); }
+    return h('div', { class: 'loc' }, h('div', { class: 'label' }, 'Location'), h('div', { class: 'chips', role: 'group', 'aria-label': 'Location' }, btns), wrap);
   }
 
   function viewWorkout() {
@@ -199,7 +295,8 @@
       return h('div', { class: 'view' },
         h('div', null, h('div', { class: 'eyebrow' }, 'Log a session'), h('h1', null, 'Workout')),
         day ? h('button', { class: 'btn primary', onclick: function () { draft = newDraft(day); saveDraft(); rerender(); } }, 'Start ' + day.name + ' (today\'s plan)') : null,
-        h('button', { class: 'btn', onclick: function () { draft = newDraft(null); saveDraft(); rerender(); } }, 'Start empty workout'));
+        h('button', { class: 'btn', onclick: function () { draft = newDraft(null); saveDraft(); rerender(); } }, 'Start empty workout'),
+        historyList());
     }
     var timerEl = h('span', { class: 't' }, '00:00:00');
     function tick() {
@@ -213,7 +310,7 @@
       h('div', null, h('span', { class: 'n' }, draft.name), timerEl),
       h('button', { type: 'button', onclick: function () { finishBtn.scrollIntoView({ behavior: 'auto', block: 'center' }); } }, 'Finish'));
 
-    var cards = draft.items.map(function (it, i) { return it.kind === 'cardio' ? cardioCard(it, i) : strengthCard(it, i); });
+    var cards = draft.items.map(function (it) { return it.kind === 'cardio' ? cardioCard(it) : strengthCard(it); });
 
     var sel = h('select', { class: 'field left', 'aria-label': 'Exercise to add' },
       h('option', { value: '' }, 'Add exercise...'),
@@ -233,6 +330,7 @@
     return h('div', { class: 'view' },
       bar,
       h('h1', null, draft.name),
+      locationPicker(),
       cards,
       addRow,
       h('div', { id: 'finish', style: 'display:flex;flex-direction:column;gap:12px;margin-top:8px' }, finishBtn, discard));
@@ -244,7 +342,7 @@
     var p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', 'M5 12l5 5 9-10'); s.appendChild(p); return s;
   }
 
-  function strengthCard(it, idx) {
+  function strengthCard(it) {
     var last = lastTime(it);
     var labels = [];
     function relabel() {
@@ -264,24 +362,28 @@
       var done = h('button', { type: 'button', class: 'done', 'aria-pressed': st.done ? 'true' : 'false', 'aria-label': 'Mark set ' + (i + 1) + ' done', onclick: function () {
         st.done = !st.done; done.setAttribute('aria-pressed', st.done ? 'true' : 'false'); saveDraft();
       } }, tickSvg());
-      return h('div', { class: 'setgrid' }, lab, h('span', { class: 'tgt' }, tgt && tgt.sets != null ? tgt.reps + (tgt.weight_kg != null ? ' @ ' + tgt.weight_kg : '') : ''), kg, reps, done);
+      var del = h('button', { type: 'button', class: 'delset', 'aria-label': 'Delete set ' + (i + 1), onclick: function () {
+        function go() { it.sets.splice(it.sets.indexOf(st), 1); saveDraft(); rerender(); }
+        if (st.done || st.kg !== '' || st.reps !== '') armed(del, 'Sure?', go); else go();
+      } }, '\u00d7');
+      return h('div', { class: 'setgrid' }, lab, h('span', { class: 'tgt' }, tgt && tgt.sets != null ? tgt.reps + (tgt.weight_kg != null ? ' @ ' + tgt.weight_kg : '') : ''), kg, reps, done, del);
     });
     var card = h('section', { class: 'card' },
       h('div', { class: 'ex-head' }, h('h2', null, it.name), h('span', { class: 'muted', style: 'font-size:12px' }, it.muscle || '')),
       last ? h('div', { class: 'muted', style: 'font-size:13px' }, 'Last time: ' + last) : (it.target && it.target.note ? h('div', { class: 'muted', style: 'font-size:13px' }, it.target.note) : null),
-      h('div', { class: 'setgrid head' }, h('span', null, 'Set'), h('span', null, 'Target'), h('span', null, 'kg'), h('span', null, 'Reps'), h('span', null, '')),
+      h('div', { class: 'setgrid head' }, h('span', null, 'Set'), h('span', null, 'Target'), h('span', null, 'kg'), h('span', null, 'Reps'), h('span', null, ''), h('span', null, '')),
       rows,
       h('div', { class: 'inline' },
         h('button', { class: 'btn small', onclick: function () {
           var p = it.sets[it.sets.length - 1];
           it.sets.push({ warmup: false, kg: p ? p.kg : '', reps: p ? p.reps : '', done: false }); saveDraft(); rerender();
         } }, 'Add set'),
-        h('button', { class: 'btn small', style: 'flex:none', onclick: function () { draft.items.splice(idx, 1); saveDraft(); rerender(); } }, 'Remove exercise')));
+        useLast(it), removeEx(it)));
     relabel();
     return card;
   }
 
-  function cardioCard(it, idx) {
+  function cardioCard(it) {
     var fields = [['minutes', 'Minutes'], ['speed_kmh', 'Speed km/h'], ['incline_pct', 'Incline %'], ['level', 'Level'], ['distance_m', 'Distance m']];
     var tg = it.target;
     return h('section', { class: 'card' },
@@ -291,7 +393,24 @@
         var inp = h('input', { class: 'field', type: 'number', inputmode: 'decimal', step: 'any', min: '0', value: it.cardio[f[0]], placeholder: tg && tg[f[0]] != null ? String(tg[f[0]]) : '', oninput: function () { it.cardio[f[0]] = inp.value; saveDraft(); } });
         return h('label', null, h('span', { class: 'label' }, f[1]), inp);
       })),
-      h('button', { class: 'btn small', onclick: function () { draft.items.splice(idx, 1); saveDraft(); rerender(); } }, 'Remove exercise'));
+      h('div', { class: 'inline' }, useLast(it), removeEx(it)));
+  }
+
+  function useLast(it) {
+    var rows = lastRows(it);
+    if (!rows.length) return null;
+    var b = h('button', { class: 'btn small', onclick: function () {
+      function go() { fillFrom(it, rows); saveDraft(); rerender(); }
+      if (hasValues(it)) armed(b, 'Replace?', go); else go();
+    } }, 'Use last time');
+    return b;
+  }
+  function removeEx(it) {
+    var b = h('button', { class: 'btn small', onclick: function () {
+      function go() { draft.items.splice(draft.items.indexOf(it), 1); saveDraft(); rerender(); }
+      if (hasValues(it)) armed(b, 'Sure?', go); else go();
+    } }, 'Remove');
+    return b;
   }
 
   function finish(btn) {
@@ -315,7 +434,7 @@
     if (problem) return toast(problem);
     if (!rows.length) return toast('Mark at least one set done (or fill in cardio) first.');
     btn.disabled = true; btn.textContent = 'Saving...';
-    var w = { client_id: draft.client_id, name: draft.name, started_at: draft.started_at, ended_at: new Date().toISOString() };
+    var w = { client_id: draft.client_id, name: draft.name, city: (draft.city || '').trim() || null, started_at: draft.started_at, ended_at: new Date().toISOString() };
     Api.insert('workouts', [w]).then(function (res) {
       var wk = res[0];
       rows.forEach(function (r) { r.workout_id = wk.id; });
