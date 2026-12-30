@@ -67,12 +67,12 @@
   // o: { kind: 'line' | 'bar', data: [{d,v}], line: [{d,v}] or none, dom: [first,last], target, h, label, say(d), on(d) }
   // Drag, hover or arrow keys pick the nearest point and call on(d). Vertical drags still scroll the page.
   function chart(o) {
-    var el = h('div', { class: 'plot', tabindex: '0', role: 'slider', 'aria-label': o.label }), GL = 42, GR = 8, GT = 8, GB = 24;
+    var el = h('div', { class: 'plot', tabindex: '0', role: 'slider', 'aria-label': o.label, style: '--h:' + o.h + 'px' }), GL = 42, GR = 8, GT = 8, GB = 24;
     var c = { el: el, sel: null, dom: o.dom, data: o.data, set: function (d) { c.sel = d; draw(); } };
     function vis(a) { return a.filter(function (p) { return p.d >= c.dom[0] && p.d <= c.dom[1]; }); }
     c.visible = function () { return vis(c.data); };
     function draw() {
-      var w = el.clientWidth, H = o.h; if (!w) return;
+      var w = el.clientWidth, fill = getComputedStyle(el).getPropertyValue('--fill').trim() === '1', H = fill ? el.clientHeight : o.h; if (!w || H < 60) return;
       var svg = s('svg', { viewBox: '0 0 ' + w + ' ' + H, height: H, class: 'chart', 'aria-hidden': 'true' });
       var pts = vis(c.data), ln = o.line ? vis(o.line) : pts, all = pts.concat(ln).map(function (p) { return p.v; }), bot = H - GB, days = c.dom[1] - c.dom[0] + 1, bw = (w - GL - GR) / days;
       function X(d) { return GL + (d - c.dom[0] + 0.5) * bw; }
@@ -81,7 +81,7 @@
       else {
         var lo = o.kind === 'bar' ? 0 : Math.min.apply(null, all), hi = Math.max.apply(null, all.concat(o.target ? [o.target] : []));
         if (o.kind !== 'bar') { var g = Math.max((hi - lo) * 0.12, 0.4); lo -= g; hi += g; }
-        var st = niceStep((hi - lo) / 4); lo = Math.floor(lo / st) * st; hi = Math.ceil(hi / st) * st;
+        var st = niceStep((hi - lo) / (H < 170 ? 2 : 4)); lo = Math.floor(lo / st) * st; hi = Math.ceil(hi / st) * st;
         var Y = function (v) { return GT + (hi - v) / (hi - lo) * (bot - GT); };
         for (var v = lo; v <= hi + st / 2; v += st) {
           svg.appendChild(s('line', { x1: GL, x2: w - GR, y1: Y(v), y2: Y(v), stroke: '#E3E3DC' }));

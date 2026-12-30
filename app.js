@@ -81,7 +81,7 @@
     return w ? w.city.trim() : '';
   }
   function cities() {
-    var out = ['Lancaster', 'Leicester'];
+    var out = [];
     newestFirst().forEach(function (w) {
       var c = (w.city || '').trim();
       if (c && out.length < 5 && !out.some(function (o) { return o.toLowerCase() === c.toLowerCase(); })) out.push(c);
@@ -89,7 +89,6 @@
     return out;
   }
   function workingSets(rows) { return rows.filter(function (x) { return !x.is_warmup && x.weight_kg != null && x.reps != null && x.reps > 0 && Number(x.weight_kg) > 0; }); }
-  function latestWeight() { return S.weights.length ? S.weights[S.weights.length - 1] : null; }
   function weekAvg(from, to) {
     var v = S.weights.filter(function (w) { return w.measured_on >= from && w.measured_on <= to; }).map(function (w) { return Number(w.weight_kg); });
     return L.avg(v);
@@ -147,26 +146,55 @@
   });
 
   // ---------- router ----------
+  var lastTab = null, gymY = 0;
   function route(keepScroll) {
     var y = main.scrollTop;
     if (timer) { clearInterval(timer); timer = null; }
-    var tab = (location.hash || '#today').slice(1);
-    if (['today', 'workout', 'progress', 'week'].indexOf(tab) < 0) tab = 'today';
-    Array.prototype.forEach.call(document.querySelectorAll('#nav a'), function (a) {
-      if (a.getAttribute('data-tab') === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
-    });
+    var tab = location.hash === '#workout' ? 'workout' : 'gym';
+    paintSwitch(tab === 'workout');
+    // Flipping out of a workout to check something returns you to the same spot on the Gym page.
+    if (tab === 'workout' && lastTab === 'gym') gymY = y;
+    var top = keepScroll === true ? y : tab === 'gym' && loadDraft() ? gymY : 0;
+    lastTab = tab;
     if (keepScroll !== true) weekSel = null;
-    var view = { today: viewToday, workout: viewWorkout, progress: viewProgress, week: viewWeek }[tab]();
+    var view = tab === 'workout' ? viewWorkout() : viewGym();
     main.replaceChildren(view);
-    main.scrollTop = keepScroll === true ? y : 0;
+    main.scrollTop = top;
   }
   function rerender() { route(true); }
   window.addEventListener('hashchange', function () { if (Api.signedIn() && !document.getElementById('app').hidden) route(); });
 
-  // ---------- Today ----------
-  function viewToday() {
+  // ---------- layout ----------
+  var wide = window.matchMedia('(min-width:900px)'), histSel = null;
+  // The one switch between the Gym page and workout mode.
+  function paintSwitch(on) {
+    var b = document.getElementById('modebtn'); if (!b) return;
+    document.getElementById('app').classList.toggle('mode', on);
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
+    b.querySelector('span').textContent = !on && loadDraft() ? 'Back to workout' : 'Workout mode';
+    b.onclick = function () { location.hash = on ? '#gym' : '#workout'; };
+  }
+  var clockFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
+  function modeHead(right) {
+    var clock = h('div', { class: 'clock' }, clockFmt.format(new Date()));
+    return { clock: clock, el: h('header', { class: 'mhead' }, h('div', null, h('div', { class: 'mdate' }, wide.matches ? L.fmtDate(L.today()) : L.dayLabel(L.dayNum(L.today()), true)), clock), right) };
+  }
+  function viewGym() {
+    var T = L.dayNum(L.today()), p = todayParts(), k = weekParts(), gw = weightCard(T), gs = stepsCard(T), hist = wide.matches ? histDetail() : historyList();
+    gw.append(p.w); gs.append(p.s);
+    var head = h('div', { class: 'ghead' }, h('h1', null, 'Gym'), h('div', { class: 'eyebrow' }, L.fmtDate(L.today())));
+    if (!wide.matches) return h('div', { class: 'view v-gym' }, head, p.plan, gw, gs, liftCard(), k.week, hist, k.imp, k.out);
+    return h('div', { class: 'view v-gym' }, head, p.plan,
+      h('div', { class: 'g1' }, gw, gs, liftCard(), h('div', { class: 'gwk' }, k.week)),
+      hist, h('div', { class: 'row' }, k.imp, k.out));
+  }
+  wide.addEventListener('change', function () { if (Api.signedIn() && !document.getElementById('app').hidden) rerender(); });
+
+
+  // ---------- Today's plan and the two logging boxes ----------
+  function todayParts() {
     var t = L.today(), day = planDayFor(t), d = loadDraft();
-    var planCard;
+    var planCard = null;
     if (d) {
       planCard = h('section', { class: 'card green' },
         h('div', { class: 'label' }, 'Workout in progress'),
@@ -179,20 +207,10 @@
         h('div', { class: 'big' }, day.name),
         h('div', { class: 'lines' }, day.exercises.map(function (e) { return h('div', null, h('span', null, e.name), h('span', null, targetText(e))); })),
         h('button', { class: 'btn onGreen', onclick: function () { draft = newDraft(day); saveDraft(); location.hash = '#workout'; if (location.hash === '#workout') route(); } }, 'Start workout'));
-    } else {
-      planCard = h('section', { class: 'card' },
-        h('div', { class: 'label' }, 'Planned session'),
-        h('p', { class: 'muted', style: 'margin:0' }, 'Nothing planned for today. Import a weekly plan on the Week tab, or start an empty workout.'),
-        h('button', { class: 'btn primary', onclick: function () { draft = newDraft(null); saveDraft(); location.hash = '#workout'; if (location.hash === '#workout') route(); } }, 'Start empty workout'));
     }
 
-    var stepsRow = S.steps.find(function (r) { return r.step_date === t; });
     var stepsIn = h('input', { class: 'field', type: 'number', inputmode: 'numeric', min: '0', step: '1', placeholder: 'Type steps', 'aria-label': 'Steps today' });
-    var stepsCard = h('section', { class: 'card' },
-      h('div', { class: 'label' }, 'Steps today'),
-      h('div', { class: 'big' }, stepsRow ? L.fmtInt(stepsRow.steps) : '-'),
-      h('div', { class: 'bar' }, h('i', { style: 'width:' + Math.min(100, stepsRow ? stepsRow.steps / STEP_TARGET * 100 : 0) + '%' })),
-      h('div', { class: 'muted', style: 'font-size:12px' }, 'of ' + L.fmtInt(STEP_TARGET) + (stepsRow ? ' (' + stepsRow.source + ')' : '')),
+    var stepsBox = (
       h('div', { class: 'inline' }, stepsIn, h('button', { class: 'btn small', onclick: function () {
         var n = L.num(stepsIn.value);
         if (n == null || !Number.isInteger(n) || n < 0 || n > 100000) return toast('Enter a whole number of steps.');
@@ -200,15 +218,8 @@
           .then(function (res) { replaceBy(S.steps, 'step_date', res[0]); S.steps.sort(function (a, b) { return a.step_date < b.step_date ? -1 : 1; }); toast('Steps saved.'); rerender(); }, fail);
       } }, 'Save')));
 
-    var lw = latestWeight();
-    var avg7 = null;
-    if (lw) avg7 = weekAvg(L.addDays(lw.measured_on, -6), lw.measured_on);
     var wIn = h('input', { class: 'field', type: 'number', inputmode: 'decimal', min: '30', max: '300', step: '0.1', placeholder: 'kg', 'aria-label': 'Weight today in kilograms' });
-    var weightCard = h('section', { class: 'card' },
-      h('div', { class: 'label' }, 'Weight'),
-      h('div', { class: 'big' }, lw ? L.fmt1(Number(lw.weight_kg)) : '-', h('small', null, ' kg')),
-      h('div', { class: 'muted', style: 'font-size:12px' }, lw ? '7-day average ' + L.fmt1(avg7) + ' kg' : 'No weigh-ins yet'),
-      h('div', { style: 'font-size:12px;font-weight:600;color:var(--green)' }, lw && lw.measured_on === t ? 'Logged today' : (lw ? 'Last logged ' + L.fmtShort(L.dayMs(lw.measured_on)) : '')),
+    var weightBox = (
       h('div', { class: 'inline' }, wIn, h('button', { class: 'btn small', onclick: function () {
         var n = L.num(wIn.value);
         if (n == null || n < 30 || n > 300) return toast('Enter a weight between 30 and 300 kg.');
@@ -216,9 +227,7 @@
           .then(function (res) { replaceBy(S.weights, 'measured_on', res[0]); S.weights.sort(function (a, b) { return a.measured_on < b.measured_on ? -1 : 1; }); toast('Weight saved.'); rerender(); }, fail);
       } }, 'Save')));
 
-    return h('div', { class: 'view' },
-      h('div', null, h('div', { class: 'eyebrow' }, L.fmtDate(t)), h('h1', null, 'Today')),
-      h('div', { class: 'twocol' }, h('div', null, planCard), h('div', null, h('div', { class: 'row' }, stepsCard, weightCard))));
+    return { plan: planCard, s: stepsBox, w: weightBox };
   }
 
   function targetText(e) {
@@ -259,11 +268,33 @@
   }
 
   var histCount = 10;
-  function historyList() {
+  function sessionPanel(w) {
+    var src = historyList(w).querySelector('.inline'), by = {}, order = [];
+    var rows = S.sets.filter(function (x) { return x.workout_id === w.id; }).sort(bySet);
+    rows.forEach(function (x) { var k = x.position + '|' + x.exercise_name; if (!by[k]) { by[k] = []; order.push(k); } by[k].push(x); });
+    var work = workingSets(rows), mins = Math.round((new Date(w.ended_at) - new Date(w.started_at)) / 60000);
+    var facts = [['Time', mins >= 60 ? Math.floor(mins / 60) + 'h ' + mins % 60 + 'm' : mins + ' min'], ['Working sets', String(work.length)], ['Volume', L.fmtInt(work.reduce(function (a, x) { return a + Number(x.weight_kg) * x.reps; }, 0)) + ' kg']];
+    return h('section', { class: 'card sesspanel' },
+      h('div', { class: 'sphead' }, h('div', null, h('b', { class: 'spname' }, w.name), h('div', { class: 'muted' }, [L.fmtDate(L.londonDate(w.started_at)), w.city].filter(Boolean).join(', '))),
+        h('div', { class: 'spfacts' }, facts.map(function (f) { return h('div', null, h('span', { class: 'muted' }, f[0]), h('b', null, f[1])); }))),
+      h('div', { class: 'splist' }, order.map(function (k) { return h('div', null, h('strong', null, by[k][0].exercise_name), h('div', { class: 'pills' }, by[k].map(function (x) { return h('span', null, setText(x)); }))); })),
+      src);
+  }
+  function histDetail() {
+    var ws = newestFirst(); if (!ws.length) return null;
+    var w = ws.find(function (x) { return x.id === histSel; }) || ws[0], one = sessionPanel(w);
+    return h('div', { class: 'split' },
+      h('section', { class: 'card list' }, h('h2', null, 'Past workouts'), h('div', { class: 'scroll' }, ws.map(function (x) {
+        return h('button', { class: 'pick', 'aria-pressed': x.id === w.id ? 'true' : 'false', onclick: function () { var y = document.querySelector('.list .scroll').scrollTop; histSel = x.id; rerender(); document.querySelector('.list .scroll').scrollTop = y; } },
+          h('strong', null, x.name), h('span', null, [L.dayLabel(L.dayNum(L.londonDate(x.started_at)), true), x.city].filter(Boolean).join(', ')));
+      }))),
+      one);
+  }
+  function historyList(only) {
     var ws = newestFirst();
     if (!ws.length) return null;
-    return h('section', { class: 'card', id: 'history' }, h('h2', null, 'Past workouts'),
-      ws.slice(0, histCount).map(function (w) {
+    return h('section', { class: 'card', id: 'history' }, only ? null : h('h2', null, 'Past workouts'),
+      (only ? [only] : ws.slice(0, histCount)).map(function (w) {
         var rows = S.sets.filter(function (x) { return x.workout_id === w.id; }).sort(bySet), names = [], by = {};
         rows.forEach(function (x) { var k = x.position + '|' + x.exercise_name; if (!by[k]) { by[k] = []; names.push(k); } by[k].push(x); });
         var del = h('button', { class: 'btn small danger', onclick: function () {
@@ -276,13 +307,13 @@
             }, function (e) { del.disabled = false; fail(e); });
           });
         } }, 'Delete');
-        return h('details', { class: 'hist' },
+        return h('details', { class: 'hist', open: !!only },
           h('summary', null, h('span', null, h('strong', null, w.name), h('span', { class: 'muted hist-sub' }, [L.fmtDate(L.londonDate(w.started_at)), w.city].filter(Boolean).join(' - '))),
             h('span', { class: 'muted hist-n' }, names.length + (names.length === 1 ? ' exercise' : ' exercises'))),
           h('div', { class: 'hist-body' }, names.map(function (k) { return h('div', null, h('strong', null, by[k][0].exercise_name), h('div', { class: 'muted' }, by[k].map(setText).join(', '))); }),
-            h('div', { class: 'inline' }, h('button', { class: 'btn small primary', onclick: function () { draft = repeatDraft(w); saveDraft(); route(); } }, 'Repeat this workout'), del)));
+            h('div', { class: 'inline' }, h('button', { class: 'btn small primary', onclick: function () { if (loadDraft()) return toast('Finish or discard your current workout first.'); draft = repeatDraft(w); saveDraft(); location.hash = '#workout'; } }, 'Repeat this workout'), del)));
       }),
-      ws.length > histCount ? h('button', { class: 'btn small', onclick: function () { histCount += 20; rerender(); } }, 'Show more') : null);
+      !only && ws.length > histCount ? h('button', { class: 'btn small', onclick: function () { histCount += 20; rerender(); } }, 'Show more') : null);
   }
 
   function locationPicker() {
@@ -301,11 +332,19 @@
     draft = loadDraft() || draft;
     if (!draft) {
       var day = planDayFor(L.today());
-      return h('div', { class: 'view' },
-        h('div', null, h('div', { class: 'eyebrow' }, 'Log a session'), h('h1', null, 'Workout')),
-        day ? h('button', { class: 'btn primary', onclick: function () { draft = newDraft(day); saveDraft(); rerender(); } }, 'Start ' + day.name + ' (today\'s plan)') : null,
-        h('button', { class: 'btn', onclick: function () { draft = newDraft(null); saveDraft(); rerender(); } }, 'Start empty workout'),
-        historyList());
+      {
+        var mh = modeHead(null), begin = function (d) { return function () { draft = d(); saveDraft(); rerender(); }; };
+        timer = setInterval(function () { mh.clock.textContent = clockFmt.format(new Date()); }, 1000);
+        var seen = {}, reps = newestFirst().filter(function (w) { if (seen[w.name]) return false; seen[w.name] = 1; return true; }).slice(0, 3);
+        return h('div', { class: 'view v-mode' }, mh.el, h('h1', null, 'What are you training?'),
+          h('div', { class: 'starts' },
+            day ? h('button', { class: 'card start', onclick: begin(function () { return newDraft(day); }) }, h('span', { class: 'label' }, 'Today\'s plan'), h('b', null, day.name), h('span', { class: 'muted' }, day.exercises.map(function (e) { return e.name; }).join(', '))) : null,
+            reps.map(function (w) {
+              var names = []; S.sets.filter(function (x) { return x.workout_id === w.id; }).sort(bySet).forEach(function (x) { if (names.indexOf(x.exercise_name) < 0) names.push(x.exercise_name); });
+              return h('button', { class: 'card start', onclick: begin(function () { return repeatDraft(w); }) }, h('span', { class: 'label' }, 'Repeat ' + L.dayLabel(L.dayNum(L.londonDate(w.started_at)), true)), h('b', null, w.name), h('span', { class: 'muted' }, names.join(', ')));
+            }),
+            h('button', { class: 'card start blank', onclick: begin(function () { return newDraft(null); }) }, h('b', null, 'Empty workout'), h('span', null, 'Add exercises as you go'))));
+      }
     }
     var timerEl = h('span', { class: 't' }, '00:00:00');
     function tick() {
@@ -315,10 +354,6 @@
     tick(); timer = setInterval(tick, 1000);
 
     var finishBtn = h('button', { class: 'btn primary', id: 'finish-btn', style: 'min-height:52px;font-size:17px', onclick: function () { finish(finishBtn); } }, 'Finish workout');
-    var bar = h('div', { class: 'wbar' },
-      h('div', null, h('span', { class: 'n' }, draft.name), timerEl),
-      h('button', { type: 'button', onclick: function () { finishBtn.scrollIntoView({ behavior: 'auto', block: 'center' }); } }, 'Finish'));
-
     var cards = draft.items.map(function (it) { return it.kind === 'cardio' ? cardioCard(it) : strengthCard(it); });
 
     var sel = h('select', { class: 'field left', 'aria-label': 'Exercise to add' },
@@ -333,16 +368,16 @@
 
     var discard = h('button', { class: 'btn danger small', onclick: function () {
       if (discard.getAttribute('data-armed') !== '1') { discard.setAttribute('data-armed', '1'); discard.textContent = 'Tap again to discard this workout'; return; }
-      draft = null; saveDraft(); location.hash = '#today'; if (location.hash === '#today') route();
+      draft = null; saveDraft(); location.hash = '#gym'; if (location.hash === '#gym') route();
     } }, 'Discard workout');
 
-    return h('div', { class: 'view' },
-      bar,
-      h('h1', null, draft.name),
-      locationPicker(),
-      cards,
-      addRow,
-      h('div', { id: 'finish', style: 'display:flex;flex-direction:column;gap:12px;margin-top:8px' }, finishBtn, discard));
+    {
+      var go = h('button', { class: 'mfin', type: 'button', onclick: function () { finishBtn.scrollIntoView({ behavior: 'auto', block: 'center' }); } }, 'Finish');
+      var mh2 = modeHead(h('div', { class: 'mright' }, h('div', null, h('div', { class: 'mdate' }, draft.name), timerEl), go));
+      clearInterval(timer); timer = setInterval(function () { tick(); mh2.clock.textContent = clockFmt.format(new Date()); }, 1000);
+      return h('div', { class: 'view v-mode v-log' }, mh2.el, locationPicker(), h('div', { class: 'logcards' }, cards),
+        h('div', { class: 'logend' }, addRow, h('div', { id: 'finish', style: 'display:flex;flex-direction:column;gap:12px' }, finishBtn, discard)));
+    }
   }
 
   function tickSvg() {
@@ -377,7 +412,7 @@
       } }, '\u00d7');
       return h('div', { class: 'setgrid' }, lab, h('span', { class: 'tgt' }, tgt && tgt.sets != null ? tgt.reps + (tgt.weight_kg != null ? ' @ ' + tgt.weight_kg : '') : ''), kg, reps, done, del);
     });
-    var card = h('section', { class: 'card' },
+    var card = h('section', { class: 'card' + (it.target && it.target.sets != null ? '' : ' notgt') },
       h('div', { class: 'ex-head' }, h('h2', null, it.name), h('span', { class: 'muted', style: 'font-size:12px' }, it.muscle || '')),
       last ? h('div', { class: 'muted', style: 'font-size:13px' }, 'Last time: ' + last) : (it.target && it.target.note ? h('div', { class: 'muted', style: 'font-size:13px' }, it.target.note) : null),
       h('div', { class: 'setgrid head' }, h('span', null, 'Set'), h('span', null, 'Target'), h('span', null, 'kg'), h('span', null, 'Reps'), h('span', null, ''), h('span', null, '')),
@@ -456,7 +491,7 @@
     }).then(function (r) {
       S.workouts.push(r.wk); S.sets = S.sets.concat(r.sets);
       draft = null; saveDraft(); toast('Workout saved.');
-      location.hash = '#today'; if (location.hash === '#today') route();
+      location.hash = '#gym'; if (location.hash === '#gym') route();
     }, function (err) { btn.disabled = false; btn.textContent = 'Finish workout'; fail(err); });
   }
 
@@ -490,11 +525,11 @@
       var v = c.visible(); c.set(d);
       if (!v.length) return top.replaceChildren(readout('This period', '-', '', 'No weigh-ins', ''));
       var p = d == null ? v[v.length - 1] : { d: d, v: valOn[d] };
-      top.replaceChildren(readout(L.dayLabel(p.d, true), L.fmt1(p.v), 'kg', '7-day average ' + L.fmt1(avgOn[p.d]) + ' kg', p.d === v[0].d ? '' : diff(p.v, v[0].v) + ' kg since ' + L.dayLabel(v[0].d)));
+      top.replaceChildren(readout(L.dayLabel(p.d, true), L.fmt1(p.v), 'kg', '7-day avg ' + L.fmt1(avgOn[p.d]) + ' kg', p.d === v[0].d ? '' : diff(p.v, v[0].v) + ' kg since ' + L.dayLabel(v[0].d)));
     }
     var chips = rangeChips('Weight period', [[14, '2 weeks'], [30, '30 days'], [90, '90 days'], [0, 'All']], function (n) { strip.set(n ? Math.max(span[0], span[1] - n + 1) : span[0], span[1]); });
     var strip = L.zoomStrip(line, span, function (a, b) {
-      wDom = [a, b]; c.dom = wDom; chips.mark(null);
+      wDom = [a, b]; c.dom = wDom; chips.mark(b !== span[1] ? null : a === span[0] ? 0 : b - a + 1);
       period.textContent = L.dayLabel(a) + ' to ' + L.dayLabel(b);
       var v = c.visible(), x = v.map(function (p) { return p.v; });
       stats.replaceChildren.apply(stats, (v.length ? [['Average', L.fmt1(L.avg(x))], ['Change in average', diff(avgOn[v[v.length - 1].d], avgOn[v[0].d])], ['Lowest', L.fmt1(Math.min.apply(null, x))], ['Highest', L.fmt1(Math.max.apply(null, x))]] : [])
@@ -558,12 +593,6 @@
     return h('section', { class: 'card', id: 'p-steps' }, h('h2', null, 'Steps'), top, c.el, chips.el);
   }
 
-  function viewProgress() {
-    var T = L.dayNum(L.today());
-    return h('div', { class: 'view' }, h('h1', null, 'Progress'),
-      h('div', { class: 'twocol' }, h('div', null, weightCard(T), stepsCard(T)), h('div', null, liftCard())));
-  }
-
   // ---------- Week ----------
   var SAMPLE_PLAN = '{\n  "version": 1,\n  "week_start": "2027-01-04",\n  "focus": "Strength",\n  "days": [\n    {\n      "date": "2027-01-04",\n      "name": "Push A",\n      "where": "Gym",\n      "minutes": 65,\n      "exercises": [\n        { "name": "Barbell bench press", "sets": 4, "reps": 6, "weight_kg": 80, "note": "Pause the last rep" },\n        { "name": "Treadmill", "minutes": 10, "speed_kmh": 6.5, "incline_pct": 2 }\n      ]\n    }\n  ]\n}';
 
@@ -583,9 +612,8 @@
     return we.slice(0, 4) !== L.today().slice(0, 4) && ws.slice(0, 4) !== L.today().slice(0, 4) ? f + ' ' + we.slice(0, 4) : f;
   }
 
-  function viewWeek() {
-    var t = L.today(), cur = L.weekStart(t), ws = weekSel || cur, we = L.addDays(ws, 6), b = weekBounds(cur);
-    function go(d) { weekSel = d === cur ? null : d; rerender(); }
+  function weekRows(ws) {
+    var t = L.today(), cur = L.weekStart(t), we = L.addDays(ws, 6);
     var wk = S.workouts.filter(function (w) { var d = L.londonDate(w.started_at); return d >= ws && d <= we; });
     var ids = {}; wk.forEach(function (w) { ids[w.id] = true; });
     var wsets = S.sets.filter(function (x) { return ids[x.workout_id]; });
@@ -597,45 +625,46 @@
     // Subtract the rounded figures so the change always matches the averages on screen.
     var change = wNow != null && wPrev != null ? Number(L.fmt1(wNow)) - Number(L.fmt1(wPrev)) : null;
 
-    var picker = h('div', { class: 'weeknav' },
-      h('button', { class: 'btn small', 'aria-label': 'Previous week', disabled: ws <= b.first, onclick: function () { go(L.addDays(ws, -7)); } }, '\u2039'),
-      h('div', { class: 'weeklab', 'aria-live': 'polite' }, h('strong', null, shortRange(ws)),
-        ws === cur ? h('span', { class: 'muted' }, 'This week') : h('button', { class: 'linkbtn', onclick: function () { go(cur); } }, 'Back to this week')),
-      h('button', { class: 'btn small', 'aria-label': 'Next week', disabled: ws >= b.last, onclick: function () { go(L.addDays(ws, 7)); } }, '\u203a'));
-
-    var summary = h('section', { class: 'card' }, h('h2', null, 'Summary'),
-      h('div', { class: 'lines', style: 'border-color:var(--line)' }, [
+    return [
         ['Workouts', String(wk.length)],
         ['Working sets', String(nSets)],
         ['Volume', L.fmtInt(vol) + ' kg'],
         [ws === cur ? 'Average steps (to yesterday)' : 'Average steps', stepVals.length ? L.fmtInt(L.avg(stepVals)) : '-'],
         ['Average weight', wNow != null ? L.fmt1(wNow) + ' kg' : '-'],
         ['Change vs week before', change != null ? (change > 0 ? '+' : '') + L.fmt1(change) + ' kg' : (wNow != null ? 'No data' : '-')]
-      ].map(function (r) { return h('div', { style: 'border-color:var(--line)' }, h('span', null, r[0]), h('strong', null, r[1])); })));
-
-    var days = [];
-    for (var i = 0; i < 7; i++) days.push(L.addDays(ws, i));
-    var dayCard = h('section', { class: 'card' }, h('h2', null, 'Day by day'),
-      h('table', { class: 'days' },
-        h('thead', null, h('tr', null, ['Day', 'Weight', 'Steps', 'Workout'].map(function (x) { return h('th', { scope: 'col' }, x); }))),
-        h('tbody', null, days.map(function (d) {
-          var wt = S.weights.find(function (r) { return r.measured_on === d; }), st = S.steps.find(function (r) { return r.step_date === d; });
-          var ss = wk.filter(function (w) { return L.londonDate(w.started_at) === d; });
-          return h('tr', { class: d === t ? 'now' : null },
-            h('th', { scope: 'row' }, new Date(L.dayMs(d)).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', timeZone: 'UTC' })),
-            h('td', null, wt ? L.fmt1(Number(wt.weight_kg)) : '-'),
-            h('td', null, st ? L.fmtInt(st.steps) : '-'),
-            h('td', null, ss.length ? ss.map(function (w) { return h('div', null, w.name, w.city ? h('span', { class: 'muted hist-sub' }, w.city) : null); }) : '-'));
-        }))));
+      ];
+  }
+  // One row per day: a filled badge means you trained, the bar is steps against the target.
+  function weekCard(ws, picker, planned, focus) {
+    var t = L.today(), x = weekRows(ws), out = [];
+    for (var i = 0; i < 7; i++) out.push(L.addDays(ws, i));
+    var stat = function (a, b) { return h('div', null, h('span', { class: 'muted' }, a), h('b', null, b)); };
+    return h('section', { class: 'card wkc' }, picker,
+      h('div', { class: 'wktop' }, h('div', { class: 'wkbig' }, h('b', null, x[0][1]), h('span', null, x[0][1] === '1' ? 'workout' : 'workouts')),
+        h('div', { class: 'wksub' }, h('div', null, x[1][1] + ' working sets'), h('div', { class: 'muted' }, x[2][1] + ' lifted'), focus ? h('div', { class: 'muted' }, 'Plan: ' + focus) : null)),
+      h('ol', { class: 'wkdays' }, out.map(function (d) {
+        var wt = S.weights.find(function (r) { return r.measured_on === d; }), st = S.steps.find(function (r) { return r.step_date === d; });
+        var ss = S.workouts.filter(function (w) { return L.londonDate(w.started_at) === d; }), pl = planned.find(function (p) { return p.date === d; });
+        var dt = new Date(L.dayMs(d)), future = d > t, pct = st ? Math.min(100, st.steps / STEP_TARGET * 100) : 0;
+        return h('li', { class: (ss.length ? 'did ' : '') + (d === t ? 'now ' : '') + (future ? 'later' : '') },
+          h('div', { class: 'badge' }, h('span', null, dt.toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' })), h('b', null, String(dt.getUTCDate()))),
+          h('div', { class: 'wkmid' }, h('div', { class: 'wkname' }, ss.length ? [ss.map(function (w) { return w.name; }).join(', '), ss[0].city ? h('span', { class: 'muted' }, ' ' + ss[0].city) : null] : h('span', { class: 'muted' }, pl ? pl.name + ' planned' : future ? '' : d === t ? 'Today' : 'Rest')),
+            future ? null : h('div', { class: 'wkbar' + (pct >= 100 ? ' full' : '') }, h('i', { style: 'width:' + pct + '%' }))),
+          h('div', { class: 'wknum' }, future ? null : [h('div', null, st ? L.fmtInt(st.steps) : '-', h('span', { class: 'muted' }, ' steps')), h('div', { class: 'muted' }, wt ? L.fmt1(Number(wt.weight_kg)) + ' kg' : 'No weigh-in')]));
+      })),
+      h('div', { class: 'wkfoot' }, stat('Avg steps', x[3][1]), stat('Avg weight', x[4][1]), stat('Vs last week', x[5][1])));
+  }
+  function weekParts() {
+    var t = L.today(), cur = L.weekStart(t), ws = weekSel || cur, we = L.addDays(ws, 6), b = weekBounds(cur);
+    function go(d) { weekSel = d === cur ? null : d; rerender(); }
+    var picker = h('div', { class: 'weeknav' },
+      h('button', { class: 'btn small', 'aria-label': 'Previous week', disabled: ws <= b.first, onclick: function () { go(L.addDays(ws, -7)); } }, '\u2039'),
+      h('div', { class: 'weeklab', 'aria-live': 'polite' }, h('strong', null, shortRange(ws)),
+        ws === cur ? h('span', { class: 'muted' }, 'This week') : h('button', { class: 'linkbtn', onclick: function () { go(cur); } }, 'Back to this week')),
+      h('button', { class: 'btn small', 'aria-label': 'Next week', disabled: ws >= b.last, onclick: function () { go(L.addDays(ws, 7)); } }, '\u203a'));
 
     var plan = S.plans.find(function (p) { return p.week_start === ws; });
     var planDays = plan && plan.plan && plan.plan.days ? plan.plan.days : [];
-    var planCard = planDays.length ? h('section', { class: 'card' }, h('h2', null, 'Plan' + (plan.focus ? ': ' + plan.focus : '')),
-      h('div', { class: 'lines', style: 'border-color:var(--line)' }, planDays.map(function (d) {
-        var done = S.workouts.some(function (w) { return L.londonDate(w.started_at) === d.date; });
-        return h('div', { style: 'border-color:var(--line)' }, h('span', null, L.fmtDate(d.date) + ' - ' + d.name), h('strong', null, done ? 'Done' : ''));
-      }))) : null;
-
     var ta = h('textarea', { class: 'field', 'aria-label': 'Weekly plan JSON', placeholder: SAMPLE_PLAN, spellcheck: 'false' });
     var errs = h('ul', { class: 'err', role: 'alert' });
     var importCard = h('details', { class: 'card imp' }, h('summary', null, 'Import a weekly plan'),
@@ -658,8 +687,7 @@
       } }, 'Import plan'));
 
     var out = h('button', { class: 'btn small', onclick: function () { Api.signOut(); draft = null; showLogin(); } }, 'Sign out');
-    return h('div', { class: 'view' }, h('h1', null, 'Week'), picker,
-      h('div', { class: 'twocol' }, h('div', null, summary, planCard), h('div', null, dayCard, importCard, out)));
+    return { week: weekCard(ws, picker, planDays, plan && plan.focus), imp: importCard, out: out };
   }
 
   boot();
