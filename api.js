@@ -57,7 +57,7 @@
       if (res.status === 401) { save(null); throw new AuthError(); }
       if (!res.ok) {
         return res.json().catch(function () { return {}; }).then(function (j) {
-          throw new Error(j.message || ('Request failed (' + res.status + ').'));
+          var er = new Error(j.message || ('Request failed (' + res.status + ').')); er.status = res.status; throw er;
         });
       }
       if (res.status === 204) return null;
@@ -83,6 +83,7 @@
     return rest('POST', path, rows, { Prefer: prefer });
   }
 
+  function update(table, id, fields, only) { return rest('PATCH', table + '?id=eq.' + encodeURIComponent(id) + (only || ''), fields, { Prefer: 'return=representation' }); }
   function remove(table, id) { return rest('DELETE', table + '?id=eq.' + encodeURIComponent(id)); }
 
   window.Api = {
@@ -92,6 +93,7 @@
     signOut: function () { save(null); },
     fetchAll: fetchAll,
     insert: insert,
+    update: update,
     remove: remove
   };
 })();

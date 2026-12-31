@@ -1,6 +1,6 @@
 (function () {
   var L = window.L, h = L.h;
-  var S = { ex: [], workouts: [], sets: [], weights: [], steps: [], plans: [] };
+  var S = { habits: [], ticks: [], journal: [], ex: [], workouts: [], sets: [], weights: [], steps: [], plans: [] };
   var timer = null, liftId = null, draft = null;
   var DKEY = 'stk2.draft';
   var STEP_TARGET = (window.STK2_CONFIG && window.STK2_CONFIG.stepTarget) || 10000;
@@ -114,15 +114,21 @@
     box.append(form);
   }
 
+  // Journal and habits load on their own, so a problem there can never stop the gym page opening.
+  function extra(q) { return Api.fetchAll(q).catch(function (e) { if (e && e.name === 'AuthError') throw e; S.missing = (e && e.message) || 'unknown error'; return []; }); }
   function loadAll() {
+    S.missing = null;
     return Promise.all([
       Api.fetchAll('exercises?select=*&order=sort_order.asc,id.asc'),
       Api.fetchAll('workouts?select=*&order=started_at.asc,id.asc'),
       Api.fetchAll('workout_sets?select=*&order=id.asc'),
       Api.fetchAll('body_weights?select=*&order=measured_on.asc'),
       Api.fetchAll('daily_steps?select=*&order=step_date.asc'),
-      Api.fetchAll('plans?select=*&order=week_start.asc')
-    ]).then(function (r) { S.ex = r[0]; S.workouts = r[1]; S.sets = r[2]; S.weights = r[3]; S.steps = r[4]; S.plans = r[5]; });
+      Api.fetchAll('plans?select=*&order=week_start.asc'),
+      extra('journal_entries?select=*&order=entry_date.asc'),
+      extra('habits?select=*&order=sort_order.asc,id.asc'),
+      extra('habit_ticks?select=*&order=tick_date.asc,id.asc')
+    ]).then(function (r) { S.ex = r[0]; S.workouts = r[1]; S.sets = r[2]; S.weights = r[3]; S.steps = r[4]; S.plans = r[5]; loadedAt = Date.now(); S.journal = r[6]; S.habits = r[7]; S.ticks = r[8]; });
   }
 
   function boot() {
@@ -145,19 +151,30 @@
     }, 60);
   });
 
+  // Coming back to the app picks up anything logged on another device, and moves on to a new day after midnight.
+  var loadedAt = 0;
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'visible' || !Api.signedIn() || !loadedAt || Date.now() - loadedAt < 60000) return;
+    var a = document.activeElement;
+    if (location.hash === '#workout' || document.querySelector('.hform') || Object.keys(JournalPage.unsaved()).length) return;
+    if (a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.value && !a.classList.contains('page')) return;
+    loadedAt = Date.now();
+    loadAll().then(function () { if (!Object.keys(JournalPage.unsaved()).length && location.hash !== '#workout') rerender(); }, function () { /* offline: keep what is shown */ });
+  });
+
   // ---------- router ----------
   var lastTab = null, gymY = 0;
   function route(keepScroll) {
     var y = main.scrollTop;
     if (timer) { clearInterval(timer); timer = null; }
-    var tab = location.hash === '#workout' ? 'workout' : 'gym';
-    paintSwitch(tab === 'workout');
+    var tab = { '#workout': 'workout', '#journal': 'journal', '#habits': 'habits' }[location.hash] || 'gym';
+    paintSwitch(tab === 'workout', tab);
     // Flipping out of a workout to check something returns you to the same spot on the Gym page.
     if (tab === 'workout' && lastTab === 'gym') gymY = y;
     var top = keepScroll === true ? y : tab === 'gym' && loadDraft() ? gymY : 0;
     lastTab = tab;
     if (keepScroll !== true) weekSel = null;
-    var view = tab === 'workout' ? viewWorkout() : viewGym();
+    var view = tab === 'workout' ? viewWorkout() : (tab === 'journal' || tab === 'habits') && S.missing ? h('div', { class: 'view' }, h('h1', null, 'Not available'), h('p', { class: 'err' }, 'Could not load this page: ' + S.missing), h('button', { class: 'btn', onclick: boot }, 'Try again')) : tab === 'journal' ? pages.journal() : tab === 'habits' ? pages.habits() : viewGym();
     main.replaceChildren(view);
     main.scrollTop = top;
   }
@@ -167,9 +184,11 @@
   // ---------- layout ----------
   var wide = window.matchMedia('(min-width:900px)'), histSel = null;
   // The one switch between the Gym page and workout mode.
-  function paintSwitch(on) {
+  function paintSwitch(on, tab) {
     var b = document.getElementById('modebtn'); if (!b) return;
     document.getElementById('app').classList.toggle('mode', on);
+    document.getElementById('app').classList.toggle('noswitch', tab !== 'gym' && !on && !loadDraft());
+    Array.prototype.forEach.call(document.querySelectorAll('#nav a'), function (a) { if (a.getAttribute('href') === '#' + (on ? 'gym' : tab)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
     b.setAttribute('aria-checked', on ? 'true' : 'false');
     b.querySelector('span').textContent = !on && loadDraft() ? 'Back to workout' : 'Workout mode';
     b.onclick = function () { location.hash = on ? '#gym' : '#workout'; };
@@ -686,9 +705,12 @@
           }, fail);
       } }, 'Import plan'));
 
-    var out = h('button', { class: 'btn small', onclick: function () { Api.signOut(); draft = null; showLogin(); } }, 'Sign out');
+    var out = h('button', { class: 'btn small', onclick: function () { Api.signOut(); JournalPage.clear(); draft = null; showLogin(); } }, 'Sign out');
     return { week: weekCard(ws, picker, planDays, plan && plan.focus), imp: importCard, out: out };
   }
+
+  var ctx = { S: S, toast: toast, fail: fail, rerender: rerender, go: function () { route(); }, wide: wide, replaceBy: replaceBy, armed: armed };
+  var pages = { journal: JournalPage(ctx), habits: HabitsPage(ctx) };
 
   boot();
 })();
